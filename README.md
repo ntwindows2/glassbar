@@ -13,7 +13,7 @@ One file, less than 2 MB &nbsp;·&nbsp; nothing to install &nbsp;·&nbsp; no adm
 
 </div>
 
-https://github.com/user-attachments/assets/77bc4073-b772-44ac-8f9b-34d6ae2480ee
+https://github.com/user-attachments/assets/486871d0-cbf7-472e-8179-2a5e82a97526
 
 ## See it move
 

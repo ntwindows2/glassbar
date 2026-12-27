@@ -1,0 +1,3 @@
+/target/
+# The finished program belongs to a release, not into the repository.
+/glassbar.exe

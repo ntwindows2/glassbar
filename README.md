@@ -16,12 +16,12 @@ One file, less than 2 MB &nbsp;·&nbsp; nothing to install &nbsp;·&nbsp; no adm
 <!--
   THE VIDEO. GitHub plays a video inside a README only when it was uploaded through its own editor:
   open this file on github.com, click the pencil, and drop docs/media/glassbar.mp4 on the empty line below this note.
-  GitHub puts a link there, and that link becomes the player. Then the line "Watch the video" can go.
+  GitHub puts a link there, and that link becomes the player. Then the line "Get the video" can go.
 -->
 
 <div align="center">
 
-[▶ Watch the video](docs/media/glassbar.mp4) (80 seconds, everything in one go)
+[Get the video](docs/media/glassbar.mp4?raw=true) (80 seconds, everything in one go, 10 MB)
 
 </div>
 

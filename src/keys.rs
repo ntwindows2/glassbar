@@ -64,6 +64,8 @@ impl Tabs {
 pub struct Digits { kept: Vec<u16> }
 impl Digits {
     pub fn is(key: VIRTUAL_KEY) -> bool { (0x31..=0x39).contains(&key.0) }
+    /// The letter for folders goes the same way. It stands far behind the last place on the bar.
+    pub const FOLDERS: usize = 0x45 - 0x31;
     /// `win`: is the Windows key held; `other`: so is Ctrl or Alt, which is something else. Returns whether to keep it, and
     /// the place on the bar that is meant, counted from 0.
     pub fn step(&mut self, key: VIRTUAL_KEY, press: bool, win: bool, other: bool) -> (bool, Option<usize>) {
@@ -80,6 +82,7 @@ impl Digits {
 static BAR: AtomicIsize = AtomicIsize::new(0);
 static WIN: AtomicBool = AtomicBool::new(false);
 static ALT: AtomicBool = AtomicBool::new(false);
+static FOLDERS: AtomicBool = AtomicBool::new(false);
 thread_local! { static TABS: std::cell::RefCell<Tabs> = std::cell::RefCell::default(); }
 thread_local! { static DIGITS: std::cell::RefCell<Digits> = std::cell::RefCell::default(); }
 thread_local! { static TAP: std::cell::RefCell<Tap> = std::cell::RefCell::default(); }
@@ -97,6 +100,12 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             let win = key == VK_LWIN || key == VK_RWIN;
             let held = win && GetAsyncKeyState(key.0 as i32) < 0;
             let press_ = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+            if LOUD.load(Relaxed) && matches!(key, VK_VOLUME_UP | VK_VOLUME_DOWN | VK_VOLUME_MUTE) {
+                let way = match key { VK_VOLUME_UP => 1, VK_VOLUME_DOWN => 2, _ => 0 };
+                if press_ { let _ = PostMessageW(Some(HWND(BAR.load(Relaxed) as _)), crate::WM_LEVEL, WPARAM(way), LPARAM((GetAsyncKeyState(VK_CONTROL.0 as i32) < 0) as isize)); }
+                TAP.with(|t| { t.borrow_mut().step(false, press_, false); });
+                return LRESULT(1);
+            }
             if ALT.load(Relaxed) {
                 let down = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                 let (keep, say, began) = TABS.with(|t| { let mut t = t.borrow_mut(); let was = t.on; let r = t.step(key, press_, k.flags.contains(LLKHF_ALTDOWN), down(VK_CONTROL), down(VK_SHIFT)); (r.0, r.1, t.on && !was) });
@@ -105,7 +114,7 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 if let Some(s) = say { let _ = PostMessageW(Some(HWND(BAR.load(Relaxed) as _)), crate::WM_SWITCH, WPARAM(SAYS.iter().position(|x| *x == s).unwrap()), LPARAM(0)); }
                 if keep { TAP.with(|t| { t.borrow_mut().step(false, press_, false); }); return LRESULT(1) }
             }
-            if WIN.load(Relaxed) && Digits::is(key) {
+            if WIN.load(Relaxed) && Digits::is(key) || FOLDERS.load(Relaxed) && key.0 as usize == 0x31 + Digits::FOLDERS {
                 let down = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                 let (keep, n) = DIGITS.with(|d| d.borrow_mut().step(key, press_, down(VK_LWIN) || down(VK_RWIN), down(VK_CONTROL) || down(VK_MENU)));
                 if let Some(n) = n {
@@ -126,10 +135,14 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     CallNextHookEx(None, code, wp, lp)
 }
 
+/// Are the volume keys ours? Without anything to turn up they stay with Windows.
+pub static LOUD: AtomicBool = AtomicBool::new(false);
+
 pub struct Keys(u32);
 impl Keys {
-    pub fn start(bar: HWND, win: bool, alt: bool) -> Option<Keys> {
-        if !win && !alt { return None }
+    pub fn start(bar: HWND, win: bool, alt: bool, loud: bool, folders: bool) -> Option<Keys> {
+        if !win && !alt && !loud && !folders { return None }
+        FOLDERS.store(folders, Relaxed);
         WIN.store(win, Relaxed);
         ALT.store(alt, Relaxed);
         BAR.store(bar.0 as isize, Relaxed);

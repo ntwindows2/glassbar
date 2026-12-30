@@ -20,7 +20,8 @@ use crate::radio::{self, Kind, Radios};
 use crate::config::{self, Config, Hide, Pin};
 use crate::switch::Switch;
 use crate::gfx::*;
-use crate::keys::{Keys, Say};
+use crate::keys::{self, Keys, Say};
+use crate::level::Level;
 use crate::start::{pasted, shell, Launcher, PASTE, START_OPEN};
 use crate::tray::{self, Icon, Tray};
 use crate::apps::{self, Ask, News, Pixels};
@@ -59,6 +60,7 @@ pub const T_PUSH: usize = 11;
 pub const T_DARK: usize = 12;
 pub const T_TALK: usize = 13;
 pub const T_SONG: usize = 14;
+pub const T_LEVEL: usize = 15;
 /// For how long the pill shows a new volume.
 pub const VOLUME_TIME: Duration = Duration::from_millis(1600);
 pub const HOTKEY_ESC: i32 = 1;
@@ -88,7 +90,7 @@ const CARD: (f32, f32) = (232., 178.);
 pub enum Act { Start, App(usize), Pill, Load(Meter), Hog(usize), Sense(usize), Plan(Plan), Later(bool, i32), Tray, Play, Next, Prev, Volume, Mute, Page(&'static str), Pick(isize), Close(isize), /// Keep a window in front of all others, or no longer.
     Top(isize), Reveal, Forget(usize), Item(usize), Icon(usize), WinStart, Lock, Power, Card(usize), Radio(Kind), Music, Seek, Go(Page), Row(usize), Join, Night, Dark, Bright, Warm, Month(i32), Today, Cal, Ai, Tasks, Weather, Here, City(usize), Agent(usize), Drop(u32), Clear }
 
-pub enum Ev { Move(f32, f32), Leave, Down(f32, f32), Up(f32, f32), Middle(f32, f32), Right(f32, f32), Wheel(i32), Timer(usize), Track(Option<Track>), Volume, Flash(HWND), Look, Screen, NewTaskbar, Outside, Foreground, Quit, Char(char), Key(VIRTUAL_KEY), Inactive, Win, /// A place on the bar, and whether one more window is wanted.
+pub enum Ev { Files(crate::files::Said), Level(Option<i32>, bool), Move(f32, f32), Leave, Down(f32, f32), Up(f32, f32), Middle(f32, f32), Right(f32, f32), Wheel(i32), Timer(usize), Track(Option<Track>), Volume, Flash(HWND), Look, Screen, NewTaskbar, Outside, Foreground, Quit, Char(char), Key(VIRTUAL_KEY), Inactive, Win, /// A place on the bar, and whether one more window is wanted.
     Number(usize, bool), Switch(Say), Radio(Radios), Gear(gear::News), Mood(Option<Mood>), Wallpaper, Ai(Usage), Agents(Vec<Agent>), Bell(bell::Notes), Beat(u64), Minimised(HWND), Restored(HWND), Came(HWND), Hogs(Vec<busy::Hog>), Senses((Vec<Use>, bool)), Tell(tell::News), #[cfg(feature = "stage")] Pointer(f32, f32, usize), Fall(bool), Weather(weather::News), WorkArea, News(News), Tray(tray::Request, Option<Pixels>) }
 
 /// What the island of the meters opens into.
@@ -96,10 +98,10 @@ pub enum Ev { Move(f32, f32), Leave, Down(f32, f32), Up(f32, f32), Middle(f32, f
 pub enum Side { Ai, Load }
 
 #[derive(Clone, Copy)]
-pub struct Look { pub fg: Rgba, pub dim: Rgba, pub soft: Rgba, pub soft2: Rgba, pub accent: Rgba, pub on_accent: Rgba, pub amber: Rgba, open: Rgba, pub skin: Skin }
+pub struct Look { pub fg: Rgba, pub dim: Rgba, pub soft: Rgba, pub soft2: Rgba, pub accent: Rgba, pub on_accent: Rgba, pub amber: Rgba, pub open: Rgba, pub skin: Skin }
 
 impl Look {
-    fn read(mood: Option<&Mood>) -> Look {
+    pub fn read(mood: Option<&Mood>) -> Look {
         let dword = |name: PCWSTR| -> Option<u32> {
             let (mut v, mut n) = (0u32, 4u32);
             unsafe { RegGetValueW(HKEY_CURRENT_USER, w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), name, RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut n)).is_ok().then_some(v) }
@@ -128,7 +130,8 @@ impl Look {
 
 pub struct Island { glass: Glass, pub face: Layer, pub panel: Layer, w: f32, pub hits: Vec<(Rect, Act)> }
 
-pub struct Item { pub pin: Pin, pinned: bool, pub wins: Vec<Win>, alert: bool, pub bmp: Option<ID2D1Bitmap>, pub seat: ContainerVisual, pic: Layer, dot: Layer, drawn: (u8, bool), new: bool }
+pub struct Item { /// A ring around it while files are on their way.
+    ring: Option<Layer>, pub pin: Pin, pinned: bool, pub wins: Vec<Win>, alert: bool, pub bmp: Option<ID2D1Bitmap>, pub seat: ContainerVisual, pic: Layer, dot: Layer, drawn: (u8, bool), new: bool }
 
 pub struct Preview { glass: Glass, layer: Layer, item: Option<usize>, at: Rect, cards: Vec<(Rect, HWND, String)>, hits: Vec<(Rect, Act)>, thumbs: Vec<isize> }
 
@@ -183,6 +186,7 @@ pub struct Bar {
     art: Option<(std::sync::Arc<Pixels>, ID2D1Bitmap)>,
     media: Sender<Do>,
     pub vol_until: Option<Instant>,
+    pub level: Level,
     pub talk: Talk,
     pub start: Launcher,
     pub ask: Sender<Ask>,
@@ -245,6 +249,17 @@ pub fn swell(px: f32, first: f32, n: usize, gain: f32) -> (Vec<f32>, f32, f32) {
     (grow, left, all - left)
 }
 
+impl Item {
+    /// The picture of the program, or its first letter while there is none.
+    fn face(&mut self, g: &Gfx, look: &Look) -> Result<()> {
+        let (bmp, letter) = (self.bmp.clone(), self.pin.name.chars().next().unwrap_or('?').to_uppercase().to_string());
+        self.pic.paint(g, PIC, PIC, |p| match &bmp {
+            Some(b) => p.image(b, rect(2., 2., PIC - 4., PIC - 4.)),
+            None => { p.fill(rect(4., 4., PIC - 8., PIC - 8.), 18., look.soft2); p.text(&letter, rect(0., 0., PIC, PIC), 36., true, look.fg, Align::Center) }
+        })
+    }
+}
+
 impl Bar {
     pub fn new(draw: HWND, input: HWND, replace: bool, msg_track: u32, msg_vol: u32) -> Result<Bar> {
         let g = Gfx::new()?;
@@ -253,7 +268,7 @@ impl Bar {
         let mut b = Bar {
             g, draw, input, root, _target, stage: None, items: vec![], own: Owners::default(), cfg, look: Look::read(None), screen: RECT::default(), width: 0., lift: 0, deck: None, sheet: None, switch: None, gone: false, peek: false, middle: false, inside: false, replace: false, strip: None, full: false, away: false,
             px: None, drag: None, month: 0, hot: None, open: None, hook: None, sliding: None, load: Load::default(), usage: (0, 0), meters: Meters::new(input), side: Side::Load, using: vec![], told_of: vec![], net: sys::network(), vol: Volume::new(input, msg_vol).ok(), track: None, art: None,
-            media: sys::media(input, msg_track), vol_until: None, talk: Talk::default(), start: Launcher::default(), ask: apps::start(input, crate::WM_NEWS), caret: None, back: 0, radios: Radios::default(), mood: None, paper: None, walls: wall::start(input, crate::WM_WALL), ai: Usage::default(), agents: Agents::new(input), bell: bell::start(input, crate::WM_BELL), beat: beat::start(input, crate::WM_BEAT), song: Song::default(), flow: flow::start(input, crate::WM_CAME), told: vec![], spots: Default::default(), sky: Sky::new(input), ai_ask: ai::start(input, crate::WM_AI), gpu_ask: gpu::start(), gpu: None, gear: gear::start(input, crate::WM_GEAR), quick: Quick::new(), air: radio::start(input, crate::WM_RADIO), icons: vec![], tray: None, keys: None, origin: (0, 0), pressed: None, clock: time_text(), ticks: 0, front: 0, moved: Instant::now(),
+            media: sys::media(input, msg_track), vol_until: None, level: Level::default(), talk: Talk::default(), start: Launcher::default(), ask: apps::start(input, crate::WM_NEWS), caret: None, back: 0, radios: Radios::default(), mood: None, paper: None, walls: wall::start(input, crate::WM_WALL), ai: Usage::default(), agents: Agents::new(input), bell: bell::start(input, crate::WM_BELL), beat: beat::start(input, crate::WM_BEAT), song: Song::default(), flow: flow::start(input, crate::WM_CAME), told: vec![], spots: Default::default(), sky: Sky::new(input), ai_ask: ai::start(input, crate::WM_AI), gpu_ask: gpu::start(), gpu: None, gear: gear::start(input, crate::WM_GEAR), quick: Quick::new(), air: radio::start(input, crate::WM_RADIO), icons: vec![], tray: None, keys: None, origin: (0, 0), pressed: None, clock: time_text(), ticks: 0, front: 0, moved: Instant::now(),
         };
         b.usage = b.load.read();
         sense::start(input, crate::WM_SENSE);
@@ -314,8 +329,34 @@ impl Bar {
         self.icons.clear();
         // Without a guard, or without a note of how it was, the taskbar stays where it is.
         self.replace = on && taskbar::guarded() && taskbar::hide();
-        if self.replace { self.reserve(); self.tray = Some(Tray::start(self.input)); self.keys = Keys::start(self.input, self.cfg.win_key, self.cfg.alt_tab); } else if on || taskbar::left_hidden() { taskbar::restore(); }
+        if self.replace { self.reserve(); self.tray_when_ready(); self.listen_keys() } else if on || taskbar::left_hidden() { taskbar::restore(); }
         self.fit()
+    }
+
+    fn listen_keys(&mut self) {
+        self.keys = None;
+        self.loud();
+        if self.replace { self.keys = Keys::start(self.input, self.cfg.win_key, self.cfg.alt_tab, self.cfg.volume_keys, self.cfg.own_files) }
+    }
+    /// Without anything that can be turned up, the keys stay with Windows.
+    fn loud(&self) { keys::LOUD.store(self.replace && self.cfg.volume_keys && self.vol.as_ref().is_some_and(|v| v.get().is_some()), std::sync::atomic::Ordering::Relaxed) }
+    /// The icons of programs come to the bar as soon as Explorer is done with its own taskbar. That matters only right after signing in.
+    fn tray_when_ready(&mut self) { if self.tray.is_none() && (taskbar::complete() || self.ticks > 8) { self.tray = Some(Tray::start(self.input)) } }
+
+    /// It was chosen that the bar is the taskbar from now on, or that it no longer is.
+    pub fn keep(&mut self, on: bool) -> Result<()> {
+        let was = boot::on();
+        self.cfg.replace = on;
+        // What stands in for the taskbar has to be there again after a restart. Whoever had it start with Windows before keeps that.
+        let small = if on {
+            if !was { self.cfg.boot_along = boot::set(true) }
+            if was || self.cfg.boot_along { "Also after a restart" } else { "Until the next restart" }
+        } else {
+            if std::mem::take(&mut self.cfg.boot_along) { boot::set(false); }
+            ""
+        };
+        config::save(&self.cfg);
+        self.speak(tell::Msg::new(tell::Kind::Word, tell::Mark::Icon('\u{E90E}'), tell::Hue::Accent, if on { "This is your taskbar now" } else { "The Windows taskbar is back" }, small, 6000))
     }
 
     /// Keep maximised windows above the bar, unless it makes room for them itself.
@@ -401,6 +442,8 @@ impl Bar {
         // Nothing moves under a hand that holds an icon.
         if self.drag.is_some_and(|d| d.on) && !force { return Ok(()) }
         let all = wins::list(&mut self.own);
+        let known: Vec<isize> = self.items.iter().flat_map(|i| &i.wins).map(|w| w.h.0 as isize).collect();
+        let fresh = all.iter().map(|w| w.h).find(|h| !known.contains(&(h.0 as isize)));
         let mut pins: Vec<(Pin, bool)> = self.cfg.pins.iter().map(|p| (p.clone(), true)).collect();
         // Programs without a pin keep the order in which they came.
         for i in self.items.iter().filter(|i| !i.pinned) { if all.iter().any(|w| wins::belongs(&i.pin, w)) && !pins.iter().any(|p| p.0 == i.pin) { pins.push((i.pin.clone(), false)) } }
@@ -414,12 +457,8 @@ impl Bar {
             for (pin, pinned) in pins {
                 if let Some(i) = old.iter().position(|o| o.pin == pin) { let mut o = old.remove(i); o.pinned = pinned; self.items.push(o); continue }
                 let bmp = wins::icon(&pin, 256).and_then(|(px, w, h)| self.g.bitmap(&px, w, h).ok());
-                let mut it = Item { pin, pinned, wins: vec![], alert: false, bmp, seat: self.g.c.CreateContainerVisual()?, pic: Layer::new(&self.g)?, dot: Layer::new(&self.g)?, drawn: (99, false), new: true };
-                let (bmp, look, letter) = (it.bmp.clone(), self.look, it.pin.name.chars().next().unwrap_or('?').to_uppercase().to_string());
-                it.pic.paint(&self.g, PIC, PIC, |p| match &bmp {
-                    Some(b) => p.image(b, rect(2., 2., PIC - 4., PIC - 4.)),
-                    None => { p.fill(rect(4., 4., PIC - 8., PIC - 8.), 18., look.soft2); p.text(&letter, rect(0., 0., PIC, PIC), 36., true, look.fg, Align::Center) }
-                })?;
+                let mut it = Item { ring: None, pin, pinned, wins: vec![], alert: false, bmp, seat: self.g.c.CreateContainerVisual()?, pic: Layer::new(&self.g)?, dot: Layer::new(&self.g)?, drawn: (99, false), new: true };
+                it.face(&self.g, &self.look)?;
                 it.pic.v.SetOffset(Vector3::default())?;
                 it.pic.v.SetAnchorPoint(Vector2 { X: 0.5, Y: 1. })?;
                 it.seat.Children()?.InsertAtTop(&it.pic.v)?;
@@ -438,7 +477,20 @@ impl Bar {
         if front != self.input.0 as isize { self.front = front }
         self.dots()?;
         if changed { self.layout(Go::Spring)? }
+        // What was opened from here comes to the front, as a rule by itself. Whoever has gone on to something else is not disturbed.
+        if let Some((h, then)) = fresh.and_then(|h| Some((h, crate::open::arrived()?))) {
+            let now = unsafe { GetForegroundWindow() };
+            if now != h && (now.0 as isize == then || now == self.input || now.is_invalid()) { wins::focus(h) }
+        }
         self.settle()
+    }
+    /// Right after signing in, Windows does not know every picture yet.
+    fn late_icons(&mut self) -> Result<()> {
+        for it in self.items.iter_mut().filter(|i| i.bmp.is_none()) {
+            it.bmp = wins::icon(&it.pin, 256).and_then(|(px, w, h)| self.g.bitmap(&px, w, h).ok());
+            if it.bmp.is_some() { it.face(&self.g, &self.look)? }
+        }
+        Ok(())
     }
     fn active(&self, i: usize) -> Option<HWND> { self.items[i].wins.iter().map(|w| w.h).find(|h| h.0 as isize == self.front && !unsafe { IsIconic(*h) }.as_bool()) }
     fn dots(&mut self) -> Result<()> {
@@ -560,8 +612,9 @@ impl Bar {
     /// What matters most right now: an icon (`None` leaves room for the wave), words, and a bar from 0 to 1.
     fn headline(&self) -> (Option<char>, String, Option<f32>) {
         if let (Some(u), Some((v, m))) = (self.vol_until, self.vol.as_ref().and_then(|v| v.get())) {
-            if u > Instant::now() { return (Some(if m || v == 0 { '\u{E74F}' } else { '\u{E767}' }), if m { "Muted".into() } else { v.to_string() }, Some(if m { 0. } else { v as f32 / 100. })) }
+            if u > Instant::now() && !self.level.light { return (Some(if m || v == 0 { '\u{E74F}' } else { ['\u{E993}', '\u{E994}', '\u{E995}'][(v as usize - 1) / 34] }), if m { "Muted".into() } else { v.to_string() }, Some(if m { 0. } else { v as f32 / 100. })) }
         }
+        if let Some(b) = self.quick.bright.filter(|_| self.level.light && self.vol_until.is_some_and(|u| u > Instant::now())) { return (Some('\u{E706}'), b.to_string(), Some(b as f32 / 100.)) }
         if let Some(t) = self.track.as_ref().filter(|t| t.playing) { return (None, t.title.clone(), None) }
         // The date stands under the clock, so here there is room for the weather.
         (Some('\u{E787}'), self.sky_words().unwrap_or_else(long_date), None)
@@ -1084,7 +1137,7 @@ impl Bar {
                 match (self.active(i), it.wins.first()) {
                     (Some(h), _) => self.put_away(h),
                     (None, Some(w)) => { let h = w.h; self.bring(h) }
-                    (None, None) => wins::launch(&it.pin),
+                    (None, None) => self.launch(i),
                 }
             }
             // While it speaks of an agent, a click goes to that one.
@@ -1110,10 +1163,30 @@ impl Bar {
         }
         Ok(())
     }
+    /// Opens the program of an icon once more. The one for folders opens our own file manager, unless somebody prefers that of Windows.
+    fn launch(&self, i: usize) { let p = &self.items[i].pin; if self.cfg.own_files && wins::is_folders(p) { crate::files::start(None) } else { wins::launch(p) } }
+    /// How far the copying is, as a ring around the folder. In its middle the icon is smaller for that time.
+    pub fn copying(&mut self, part: Option<f32>) -> Result<()> {
+        let Some(it) = self.items.iter_mut().find(|i| wins::is_folders(&i.pin)) else { return Ok(()) };
+        let (g, l) = (&self.g, self.look);
+        let Some(v) = part else { if let Some(r) = it.ring.take() { it.seat.Children()?.Remove(&r.v)?; g.v3(&it.pic.v.cast()?, "Scale", 1., 1., 1., Go::Spring)?; g.v3(&it.pic.v.cast()?, "Offset", 0., 0., 0., Go::Spring)? } return Ok(()) };
+        if it.ring.is_none() {
+            let r = Layer::new(g)?;
+            r.v.SetAnchorPoint(Vector2 { X: 0.5, Y: 1. })?;
+            r.v.SetOffset(Vector3 { X: 0., Y: 14., Z: 0. })?;
+            it.seat.Children()?.InsertAtTop(&r.v)?;
+            g.v3(&it.pic.v.cast()?, "Scale", 0.68, 0.68, 1., Go::Spring)?;
+            g.v3(&it.pic.v.cast()?, "Offset", 0., -PIC * 0.16, 0., Go::Spring)?;
+            it.ring = Some(r)
+        }
+        let d = PIC + 28.;
+        it.ring.as_mut().unwrap().paint(g, d, d, |p| p.ring(d / 2., d / 2., d / 2. - 6., 8., v, l.soft2, l.accent))
+    }
     /// The Windows key with a digit: the program at that place opens or comes to the front, and each of its windows in turn.
     fn number(&mut self, n: usize, new: bool) -> Result<()> {
+        if n == keys::Digits::FOLDERS { crate::files::start(None); return Ok(()) }
         let Some(it) = self.items.get(n) else { return Ok(()) };
-        if new { wins::launch(&it.pin); return Ok(()) }
+        if new { self.launch(n); return Ok(()) }
         let mut all: Vec<isize> = it.wins.iter().map(|w| w.h.0 as isize).collect();
         all.sort();
         match self.active(n) {
@@ -1131,6 +1204,7 @@ impl Bar {
             if let Some(i) = item {
                 let it = &self.items[i];
                 add(1, false, &format!("Open {}", it.pin.name.replace('&', "&&")));
+                if self.cfg.own_files && wins::is_folders(&it.pin) { add(131, false, "Open Windows Explorer") }
                 add(2, false, if it.pinned { "Unpin from the bar" } else { "Pin to the bar" });
                 if !it.wins.is_empty() { add(3, false, &if it.wins.len() == 1 { "Close window".into() } else { format!("Close all {} windows", it.wins.len()) }) }
                 let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
@@ -1149,6 +1223,8 @@ impl Bar {
                 let _ = AppendMenuW(tell, if on { MF_CHECKED } else { MF_STRING }, id, &HSTRING::from(t));
             }
             let _ = AppendMenuW(m, MF_POPUP, tell.0 as usize, w!("Pill announces changes"));
+            if self.replace { add(30, self.cfg.volume_keys, "Pill shows the volume keys") }
+            add(31, self.cfg.own_files, "Folders open in glass");
             add(22, self.cfg.flow, "Windows flow into their icon");
             add(16, self.cfg.wallpaper_colours, "Colours from the wallpaper");
             add(6, self.cfg.calm, "Calm motion");
@@ -1172,7 +1248,8 @@ impl Bar {
             id
         };
         match (id, item) {
-            (1, Some(i)) => wins::launch(&self.items[i].pin),
+            (1, Some(i)) => self.launch(i),
+            (131, Some(i)) if wins::is_folders(&self.items[i].pin) => wins::launch(&self.items[i].pin),
             (2, Some(i)) => {
                 let p = self.items[i].pin.clone();
                 if self.items[i].pinned { self.cfg.pins.retain(|q| *q != p) } else { self.cfg.pins.push(p) }
@@ -1190,14 +1267,15 @@ impl Bar {
             4 => {
                 let on = !self.replace;
                 self.set_replace(on)?;
-                // Windows starts it the way it is used now.
-                if boot::on() { boot::set(true, self.replace); }
-                self.build()?
+                self.build()?;
+                if self.replace == on { self.keep(on)? } else { self.say('\u{E783}', "The Windows taskbar did not go away".into(), 6)? }
             }
             13 => {
                 let on = !boot::on();
-                let t = if !boot::set(on, self.replace) { "Windows did not allow that" } else if on { "Starts with Windows" } else { "No longer starts by itself" };
-                self.say('\u{E7E8}', t.into(), 4)?
+                let t = if !boot::set(on) { "Windows did not allow that" } else if on { "Starts with Windows" } else { "No longer starts by itself" };
+                self.cfg.boot_along = false;
+                config::save(&self.cfg);
+                self.speak(tell::Msg::new(tell::Kind::Word, tell::Mark::Icon('\u{E7E8}'), tell::Hue::Accent, t, if self.replace && !boot::on() { "After a restart the Windows taskbar is back" } else { "" }, 5000))?
             }
             5 => { self.cfg.show_stats = !self.cfg.show_stats; config::save(&self.cfg); self.face(STATS)?; self.layout(Go::Spring)? }
             23 => { self.cfg.show_net = !self.cfg.show_net; config::save(&self.cfg); self.face(STATS)?; self.layout(Go::Spring)? }
@@ -1207,6 +1285,8 @@ impl Bar {
             27 => { self.cfg.tell_net = !self.cfg.tell_net; config::save(&self.cfg) }
             28 => { self.cfg.tell_keys = !self.cfg.tell_keys; config::save(&self.cfg); tell::KEYS.store(self.cfg.tell_keys, std::sync::atomic::Ordering::Relaxed) }
             29 => { self.cfg.tell_songs = !self.cfg.tell_songs; config::save(&self.cfg) }
+            31 => { self.cfg.own_files = !self.cfg.own_files; config::save(&self.cfg); self.listen_keys() }
+            30 => { self.cfg.volume_keys = !self.cfg.volume_keys; config::save(&self.cfg); self.listen_keys() }
             16 => { self.cfg.wallpaper_colours = !self.cfg.wallpaper_colours; config::save(&self.cfg); self.paper = None; self.wallpaper() }
             17 => { self.cfg.show_ai = !self.cfg.show_ai; config::save(&self.cfg); let _ = self.ai_ask.try_send(()); self.face(STATS)? }
             6 => { self.cfg.calm = !self.cfg.calm; config::save(&self.cfg); self.g.calm = self.calm(); self.build()? }
@@ -1219,7 +1299,7 @@ impl Bar {
             14 => { self.cfg.keep_space = !self.cfg.keep_space; config::save(&self.cfg); self.reserve() }
             7 if crate::STAGE => {}
             7 => unsafe { ShellExecuteW(None, w!("open"), w!("notepad.exe"), &HSTRING::from(config::file().as_os_str()), None, SW_SHOWNORMAL); },
-            8 => { if let Some(c) = config::load() { self.cfg = c } tell::KEYS.store(self.cfg.tell_keys, std::sync::atomic::Ordering::Relaxed); self.g.calm = self.calm(); self.reserve(); if self.replace { self.keys = None; self.keys = Keys::start(self.input, self.cfg.win_key, self.cfg.alt_tab) } self.build()?; self.settle()? }
+            8 => { if let Some(c) = config::load() { self.cfg = c } tell::KEYS.store(self.cfg.tell_keys, std::sync::atomic::Ordering::Relaxed); self.g.calm = self.calm(); if self.cfg.replace != self.replace { self.set_replace(self.cfg.replace)? } self.reserve(); self.listen_keys(); self.build()?; self.settle()? }
             9 => unsafe { PostQuitMessage(0) },
             _ => {}
         }
@@ -1284,7 +1364,7 @@ impl Bar {
                 }
             }
             Ev::Middle(x, y) => match self.hit(x, y) {
-                Some(Act::App(i)) => { self.g.hop(&self.items[i].pic.v.cast()?)?; wins::launch(&self.items[i].pin); Ok(()) }
+                Some(Act::App(i)) => { self.g.hop(&self.items[i].pic.v.cast()?)?; self.launch(i); Ok(()) }
                 Some(Act::Pick(h)) => self.act(Act::Close(h)),
                 _ => Ok(()),
             },
@@ -1297,6 +1377,7 @@ impl Bar {
             Ev::Key(k) => self.key(k),
             Ev::Inactive => match self.open { Some(START) => self.toggle(START), Some(TRAY) if self.quick.typing.is_some() => self.toggle(TRAY), Some(PILL) if self.sky.typing.is_some() => self.toggle(PILL), _ => Ok(()) },
             Ev::Win => if self.away { self.windows_start() } else { self.toggle(START) },
+            Ev::Files(s) => self.files_say(s),
             Ev::Number(n, new) => self.number(n, new),
             Ev::Switch(s) => self.switch(s),
             Ev::Gear(n) => self.gear_news(n),
@@ -1356,6 +1437,7 @@ impl Bar {
                     T_DARK => { self.present(); Ok(()) }
                     T_TALK => self.talk_tick(),
                     T_SONG => self.song_began(),
+                    T_LEVEL => self.level_end(),
                     T_BACK => { self.give_back(); Ok(()) }
                     _ => Ok(()),
                 }
@@ -1370,12 +1452,9 @@ impl Bar {
                 if self.talk.tune.hear(self.track.as_ref()) { self.talk.drop(tell::Kind::Song); unsafe { SetTimer(Some(self.input), T_SONG, 500, None); } self.talk_tick()? }
                 self.pill()
             }
-            Ev::Volume => {
-                self.vol_until = Some(Instant::now() + VOLUME_TIME);
-                self.face(TRAY)?;
-                if self.open == Some(TRAY) && self.sliding.is_none() { self.panel(TRAY)? }
-                self.pill()
-            }
+            Ev::Volume => self.level_show(false, false),
+            // Without a key it was Windows that wanted to show it.
+            Ev::Level(way, light) => match way { Some(w) => self.level_key(w, light), None => self.level_show(false, true) },
             Ev::Flash(h) => {
                 for i in 0..self.items.len() { if self.active(i).is_none() && self.items[i].wins.iter().any(|w| w.h == h) { self.items[i].alert = true; self.g.hop(&self.items[i].pic.v.cast()?)? } }
                 self.dots()
@@ -1506,7 +1585,8 @@ impl Bar {
         let sun = self.cfg.night_plan == Plan::Sun && self.cfg.weather_here && self.sky.here.is_none();
         if !(self.cfg.show_weather || sun) || self.sky.next.is_some_and(|t| t > Instant::now()) { return }
         // If no answer comes, it is tried again in a while.
-        self.sky.next = Some(Instant::now() + Duration::from_secs(180));
+        // Right after signing in the internet is often not there yet.
+        self.sky.next = Some(Instant::now() + Duration::from_secs(if self.ticks < 180 && self.sky.now.is_none() { 20 } else { 180 }));
         // A computer can be carried about, so where it is is asked each time.
         if self.cfg.weather_here { let _ = self.sky.ask.send(weather::Ask::Here); }
         else if let Some(p) = self.place() { let _ = self.sky.ask.send(weather::Ask::Now(p)); }
@@ -1734,6 +1814,8 @@ impl Bar {
     fn tick(&mut self) -> Result<()> {
         self.ticks += 1;
         self.shut();
+        if self.replace { self.tray_when_ready() }
+        if self.ticks < 120 && self.ticks % 10 == 5 { self.late_icons()? }
         self.cover()?;
         self.switch_check()?;
         self.talk_tick()?;
@@ -1741,7 +1823,6 @@ impl Bar {
         if self.open == Some(TRAY) && self.quick.page == Page::Bell && self.ticks % 3 == 0 { let _ = self.bell.send(bell::Ask::Look); }
         if self.away { return Ok(()) }
         if self.open == Some(PILL) && self.track.as_ref().is_some_and(|t| t.playing && t.at.is_some()) { self.panel(PILL)? }
-        if self.vol_until.is_some_and(|t| t <= Instant::now()) { self.vol_until = None; self.pill()? }
         let (mut new, looks) = (self.speed_tick(), self.counted());
         if (self.ticks % 2 == 0 && self.cfg.show_stats) || looks {
             let _ = self.gpu_ask.try_send(());
@@ -1770,6 +1851,7 @@ impl Bar {
             tray = n != self.net;
             self.net = n;
             tray |= self.vol.as_mut().is_some_and(|v| v.follow());
+            self.loud();
         }
         let c = time_text();
         if c != self.clock { self.clock = c; tray = true; self.pill()? }

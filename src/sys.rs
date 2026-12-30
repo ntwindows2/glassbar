@@ -1,6 +1,7 @@
 //! Load, battery, network, volume and what is playing.
 
 use crate::apps::Pixels;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
 use std::time::Instant;
@@ -10,16 +11,16 @@ use windows::Storage::Streams::IRandomAccessStream;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
 use windows::Networking::Connectivity::NetworkInformation;
-use windows::Win32::Foundation::{FILETIME, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{FILETIME, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Media::Audio::Endpoints::*;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-use windows::Win32::System::SystemInformation::{GetSystemTimeAsFileTime, GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows::Win32::System::SystemInformation::{GetSystemTimeAsFileTime, GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetBestInterface, GetIfEntry2, GetIfTable2, MIB_IF_ROW2};
 use windows::Win32::NetworkManagement::Ndis::{IfOperStatusUp, MediaConnectStateConnected};
 use windows::Win32::System::Threading::GetSystemTimes;
-use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowRect, PostMessageW};
 
 #[derive(Default)]
 pub struct Load { idle: u64, all: u64 }
@@ -131,19 +132,48 @@ impl Volume {
     }
     /// 0..100 and whether it is muted.
     pub fn get(&self) -> Option<(u32, bool)> {
+        if knob() { let k = KNOB.load(Relaxed); return Some((k & 0xFF, k >> 8 != 0)) }
         let v = &self.cur.as_ref()?.1;
         unsafe { Some(((v.GetMasterVolumeLevelScalar().ok()? * 100.).round() as u32, v.GetMute().ok()?.as_bool())) }
     }
     pub fn set(&self, to: f32) {
         if crate::STAGE { return }
+        if knob() { KNOB.store((to.clamp(0., 1.) * 100.).round() as u32, Relaxed); return self.turned() }
         if let Some(c) = &self.cur { unsafe { let _ = c.1.SetMasterVolumeLevelScalar(to.clamp(0., 1.), std::ptr::null()); if to > 0. { let _ = c.1.SetMute(false, std::ptr::null()); } } }
     }
-    pub fn mute(&self) { if crate::STAGE { return } if let (Some(c), Some((_, m))) = (&self.cur, self.get()) { unsafe { let _ = c.1.SetMute(!m, std::ptr::null()); } } }
+    /// One press on a key. What is muted stays muted when it is turned down.
+    pub fn step(&self, up: bool) {
+        let Some((v, quiet)) = self.get() else { return };
+        self.set(crate::level::next(v, up) as f32 / 100.);
+        if quiet && !up { self.mute() }
+    }
+    /// What Windows would say after a change.
+    fn turned(&self) { CHANGED.store(unsafe { GetTickCount64() }, Relaxed); unsafe { let _ = PostMessageW(Some(self.hwnd), self.msg, WPARAM(0), LPARAM(0)); } }
+    pub fn mute(&self) { if crate::STAGE { return } if knob() { KNOB.fetch_xor(256, Relaxed); return self.turned() } if let (Some(c), Some((_, m))) = (&self.cur, self.get()) { unsafe { let _ = c.1.SetMute(!m, std::ptr::null()); } } }
 }
+/// When the volume was changed last, by whom ever.
+static CHANGED: AtomicU64 = AtomicU64::new(0);
+/// Tests turn a knob of their own, and never what is really heard.
+pub fn knob() -> bool { crate::testing() && std::env::var_os("GLASSBAR_TEST_KNOB").is_some() }
+static KNOB: AtomicU32 = AtomicU32::new(66);
+
+/// Is this the little window in which Windows shows how loud it is? Others of its kind belong to other things, so it also has to be
+/// small, and to come right after a change.
+pub fn popup(h: HWND) -> bool {
+    unsafe {
+        let mut c = [0u16; 40];
+        let n = GetClassNameW(h, &mut c) as usize;
+        if String::from_utf16_lossy(&c[..n]) != "XamlExplorerHostIslandWindow" || GetTickCount64().saturating_sub(CHANGED.load(Relaxed)) > 1200 { return false }
+        let mut r = RECT::default();
+        GetWindowRect(h, &mut r).is_ok() && (1..700).contains(&(r.right - r.left)) && (1..250).contains(&(r.bottom - r.top))
+    }
+}
+
 #[implement(IAudioEndpointVolumeCallback)]
 struct Changed { hwnd: isize, msg: u32 }
 impl IAudioEndpointVolumeCallback_Impl for Changed_Impl {
     fn OnNotify(&self, _: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
+        CHANGED.store(unsafe { GetTickCount64() }, Relaxed);
         unsafe { PostMessageW(Some(HWND(self.hwnd as _)), self.msg, WPARAM(0), LPARAM(0)) }
     }
 }
@@ -240,7 +270,8 @@ pub fn media(hwnd: HWND, msg: u32) -> Sender<Do> {
             }
             Ok(())
         };
-        if let Err(e) = run() { crate::log(&format!("media: {e:?}")) }
+        // Right after signing in, the part of Windows that knows about music may not be there yet.
+        for i in 0.. { match run() { Ok(()) => return, Err(e) if i == 40 => return crate::log(&format!("media: {e:?}")), Err(_) => std::thread::sleep(std::time::Duration::from_secs(3)) } }
     });
     tx
 }

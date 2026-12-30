@@ -292,8 +292,10 @@ fn monitor<T>(f: impl Fn(HANDLE) -> Option<T>) -> Option<T> {
     }
 }
 fn range(h: HANDLE) -> Option<(u32, u32, u32)> { let (mut a, mut n, mut b) = (0, 0, 0); (unsafe { GetMonitorBrightness(h, &mut a, &mut n, &mut b) } != 0 && b > a).then_some((a, n, b)) }
-fn bright() -> Option<u32> { monitor(|h| range(h).map(|(a, n, b)| (n.clamp(a, b) - a) * 100 / (b - a))) }
-fn set_bright(v: u32) -> bool { monitor(|h| range(h).and_then(|(a, _, b)| (unsafe { SetMonitorBrightness(h, a + v.min(100) * (b - a) / 100) } != 0).then_some(()))).is_some() }
+/// The screen of a test.
+static LAMP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(40);
+fn bright() -> Option<u32> { if crate::sys::knob() { return Some(LAMP.load(std::sync::atomic::Ordering::Relaxed)) } monitor(|h| range(h).map(|(a, n, b)| (n.clamp(a, b) - a) * 100 / (b - a))) }
+fn set_bright(v: u32) -> bool { if crate::sys::knob() { LAMP.store(v, std::sync::atomic::Ordering::Relaxed); return true } monitor(|h| range(h).and_then(|(a, _, b)| (unsafe { SetMonitorBrightness(h, a + v.min(100) * (b - a) / 100) } != 0).then_some(()))).is_some() }
 
 type Ramp = [[u16; 256]; 3];
 fn straight() -> Ramp { let one = std::array::from_fn(|i| (i * 257) as u16); [one; 3] }

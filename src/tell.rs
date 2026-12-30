@@ -41,11 +41,12 @@ impl Hue {
 
 /// Where a click on the message leads.
 #[derive(Clone, PartialEq, Debug)]
-pub enum To { Pill, Agent(String), Page(Page) }
+pub enum To { Pill, Agent(String), Page(Page), /// Back to how it was, in this window of the file manager.
+    Undo(isize) }
 
 /// Of each kind there is one message at most; a newer one takes the place of the older.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind { Word, Agent, Sense, Sound, Net, Key, Song }
+pub enum Kind { Word, Agent, Sense, Sound, Net, Key, Song, File }
 
 #[derive(Clone, Debug)]
 pub struct Msg { pub kind: Kind, pub mark: Mark, pub hue: Hue, pub line: String, pub small: String, pub to: To, ms: u64, pub born: Instant, until: Instant }
@@ -91,7 +92,7 @@ impl Talk {
         self.step(t);
         self.next.retain(|n| n.kind != m.kind);
         // What answers a click or a key comes at once. The rest waits until the one before it has been read.
-        if matches!(m.kind, Kind::Word | Kind::Key) || self.now.last().is_none_or(|n| n.kind == m.kind || t >= n.born + FAIR) { self.begin(m, t) } else { self.next.push_back(m) }
+        if matches!(m.kind, Kind::Word | Kind::Key | Kind::File) || self.now.last().is_none_or(|n| n.kind == m.kind || t >= n.born + FAIR) { self.begin(m, t) } else { self.next.push_back(m) }
     }
     /// What is over goes, and what has waited comes. Returns when to look again.
     fn step(&mut self, t: Instant) -> Option<Instant> {
@@ -381,10 +382,20 @@ fn looks_at(title: &str) -> bool {
 impl Bar {
     /// The message that is to be seen now. The volume comes before it if it was changed since.
     pub fn message(&self) -> Option<&Msg> { self.talk.top().filter(|m| self.vol_until.is_none_or(|u| u <= Instant::now() || u - VOLUME_TIME <= m.born)) }
-    pub fn saying(&self) -> bool { self.talk.top().is_some() }
+    pub fn saying(&self) -> bool { self.talk.top().is_some() || self.level.called && self.vol_until.is_some_and(|u| u > Instant::now()) }
     /// A short answer to something that was just done.
     pub fn say(&mut self, c: char, t: String, secs: u64) -> Result<()> { self.speak(Msg::new(Kind::Word, Mark::Icon(c), if c == '\u{E783}' { Hue::Amber } else { Hue::Accent }, t, "", secs * 1000)) }
     pub fn speak(&mut self, m: Msg) -> Result<()> { self.talk.put(m, Instant::now()); self.talk_tick() }
+    /// The file manager says how far it is, or what it has done.
+    pub fn files_say(&mut self, s: crate::files::Said) -> Result<()> {
+        self.copying(s.part)?;
+        if s.part.is_some() { return Ok(()) }
+        self.talk.drop(Kind::File);
+        if s.text.is_empty() { return self.talk_tick() }
+        let (a, b) = s.text.split_once(" · ").unwrap_or((&s.text, ""));
+        let small = [b, if s.undo { "click to undo" } else { "" }].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
+        self.speak(Msg::new(Kind::File, Mark::Icon('\u{E8B7}'), Hue::Accent, a, small, 8000).to(if s.undo { To::Undo(s.from) } else { To::Pill }))
+    }
     /// The same for what can wait: a film or a game is not disturbed for it.
     fn announce(&mut self, m: Msg) -> Result<()> { if self.full || self.away { return Ok(()) } self.speak(m) }
     /// Messages come and go on time.
@@ -419,6 +430,7 @@ impl Bar {
         match to {
             To::Pill => self.toggle(PILL),
             To::Agent(id) => self.jump(&id),
+            To::Undo(h) => { self.talk.drop(kind); unsafe { let _ = PostMessageW(Some(HWND(h as _)), crate::files::WM_UNDO, WPARAM(0), LPARAM(0)); } self.talk_tick() }
             To::Page(p) => {
                 self.talk.drop(kind);
                 self.talk_tick()?;

@@ -2,14 +2,14 @@
 
 # Glassbar
 
-**A taskbar of glass islands for Windows 11.**<br>
+**A taskbar of glass islands for Windows 11, and a file manager to go with it.**<br>
 Music, weather, Wi-Fi, notifications, search: everything happens inside the bar.
 
 <img src="docs/media/hero.jpg" width="100%" alt="The bar at the bottom of a desktop: five glass islands over a lake at dusk">
 
 [**Download**](../../releases/latest) &nbsp;·&nbsp; [What it can do](#what-it-can-do) &nbsp;·&nbsp; [How to use it](#how-to-use-it) &nbsp;·&nbsp; [Questions](#questions) &nbsp;·&nbsp; [Build it yourself](#build-it-yourself)
 
-One file, less than 2 MB &nbsp;·&nbsp; nothing to install &nbsp;·&nbsp; no administrator rights &nbsp;·&nbsp; written in Rust
+One file, less than 3 MB &nbsp;·&nbsp; nothing to install &nbsp;·&nbsp; no administrator rights &nbsp;·&nbsp; written in Rust
 
 </div>
 
@@ -49,6 +49,27 @@ Wi-Fi, Bluetooth, sound, display, notifications and settings open in the bar, no
 
 <p align="center"><img src="docs/media/panel.gif" width="420" alt="The quick panel with its pages for Wi-Fi and for the settings of the bar"></p>
 
+### Your folders, in the same glass
+
+The folder icon opens a file manager with tabs, thumbnails and search. The space bar shows a picture large, and what was deleted by mistake comes back with one click.
+
+<img src="docs/media/files.jpg" width="100%" alt="A window of glass with folders and thumbnails of pictures, over a lake at dusk">
+
+### What takes the space?
+
+It adds up a whole drive in seconds and shows the largest first. Delete it right there. What Windows needs is marked and stays, and what is too large for the Recycle Bin is never deleted for good without asking you.
+
+<img src="docs/media/files-size.jpg" width="100%" alt="Folders sorted by size with coloured bars; Downloads is open and shows its largest files">
+
+| On the PC that it was made on | This one | Windows Explorer |
+|---|---|---|
+| Open a folder with 30 files | 0.15 s | 0.76 s |
+| Open a folder with 10,000 files | 0.18 s | 0.75 s |
+| Add up a folder with 54,000 files | 0.1 s | 2.5 s |
+| Memory for one window | 45 MB | 160 MB |
+
+<sub>The middle one of five tries, of three for adding up, with everything read once before. Explorer adds up in its Properties window. Yours will differ.</sub>
+
 ### Alt+Tab
 
 Live pictures of all windows, as they are right now.
@@ -80,7 +101,7 @@ The bar takes its colours from the wallpaper, and follows when you change it.
 
 1. **[Download](../../releases/latest)** `glassbar.exe` and put it where it can stay.
 2. **Open it.** The bar appears above the Windows taskbar. Nothing of Windows is changed.
-3. Do you like it? **Right-click the bar** and choose **Use instead of the Windows taskbar**.
+3. Do you like it? **Right-click the bar** and choose **Use instead of the Windows taskbar**. It is there again after a restart.
 
 To go back, choose the same line again, or **Quit** in the same menu. The Windows taskbar returns at once.
 
@@ -96,11 +117,14 @@ To go back, choose the same line again, or **Quit** in the same menu. The Window
 | Drag an icon | It gets another place |
 | Click the pill | Player, weather and calendar |
 | Scroll on the pill or the clock | Louder and quieter |
+| Press a volume key¹ | The pill shows how loud it is, instead of the Windows pop-up |
+| Hold Ctrl and press a volume key¹ | The screen gets brighter or darker |
 | Click a meter | What is using the PC |
 | Click the clock | Wi-Fi, sound, notifications, settings |
 | Press Alt+Tab¹ | Live pictures of all windows |
 | Press Win+1 to Win+9¹ | The program at that place on the bar, with Shift one more of it |
 | Touch the lower edge of the screen | The bar comes up when it is hidden |
+| Click the folder icon, or press Win+E¹ | The file manager of glass opens |
 | Right-click the bar | Its menu, with pinning, hiding and quitting |
 
 <sub>¹ When it is used instead of the Windows taskbar.</sub>
@@ -114,7 +138,7 @@ To go back, choose the same line again, or **Quit** in the same menu. The Window
 - Icons that grow under the pointer, with a dot for what is open
 - Time and date, always in sight
 - Hides when a window reaches it, always, or never; comes up over full-screen video too, if you like
-- Can start with Windows, and starts again by itself after a crash
+- There again after a restart, as soon as you sign in, and after a crash
 - Calm motion for those who want less movement
 </details>
 
@@ -126,6 +150,7 @@ To go back, choose the same line again, or **Quit** in the same menu. The Window
 - Weather where you are, or in a town that you choose
 - Calendar
 - Messages when headphones connect (with their battery), the internet goes or returns, Caps Lock changes, or a song begins
+- How loud and how bright it is when you change it with the keys, also over a full-screen video
 </details>
 
 <details>
@@ -150,16 +175,28 @@ To go back, choose the same line again, or **Quit** in the same menu. The Window
 - A switch for nearly everything the bar does
 </details>
 
+<details>
+<summary><b>The file manager</b></summary>
+
+- A window of glass with tabs, thumbnails, a list, and search in all folders
+- Shows **what takes the space**: folders by size, the largest first, or the biggest files of a whole drive in one list
+- Whatever is deleted goes to the Recycle Bin, and one click brings it back. What is too large for the bin stays until you say clearly that it may go for good; copying, moving and renaming can be undone too
+- What Windows needs is marked, and cannot be deleted, moved or renamed there
+- The space bar shows a picture or a text large; F2 renames; drag and drop works with other programs
+- A ring around the folder icon shows how far copying is, and the pill says when it is done
+- Would you rather keep Windows Explorer? Switch off "Folders open in glass" in the settings
+</details>
+
 ## Questions
 
 **Does it change Windows?**<br>
-Only while it runs. Used instead of the Windows taskbar, it hides that one and gives it back when it ends. A small guard beside it does so even if the bar crashes. If you ever need it: `glassbar --restore` brings the Windows taskbar back, whatever happened. **Start with Windows** adds one entry for your user, and takes it away again when you switch it off.
+Only while it runs. Used instead of the Windows taskbar, it hides that one and gives it back when it ends. A small guard beside it does so even if the bar crashes. If you ever need it: `glassbar --restore` brings the Windows taskbar back, whatever happened. So that it is there after a restart, **Start with Windows** adds two things for your user: an entry under Startup apps, and a task that is quicker than that list. Both go when you switch it off. In between, from shutting down until the bar is back, the Windows taskbar stays on "hide automatically", so that it does not flash up first.
 
 **What goes online?**<br>
 By itself only the weather. For that the bar sends your position, rounded to about ten kilometres, or the name of the town that you typed, to [Open-Meteo](https://open-meteo.com). Switch the weather off and it sends nothing at all. There is no account and nobody counts anything. A web search opens in your browser and a question in the Claude app, but only when you choose it.
 
 **Does it listen to me?**<br>
-No. The pill follows the sound that is being *played*, never the microphone, and keeps nothing of it. Used instead of the taskbar, the bar has to see keys go by to notice the Windows key and Alt+Tab. It keeps none of them.
+No. The pill follows the sound that is being *played*, never the microphone, and keeps nothing of it. Used instead of the taskbar, the bar has to see keys go by to notice the Windows key, Alt+Tab and the volume keys. It keeps none of them.
 
 **Which Windows does it need?**<br>
 Windows 11 on a PC with an Intel or AMD processor. This is an early version that has run on one PC so far. If something looks wrong on yours, please [tell me](../../issues).
@@ -168,7 +205,7 @@ Windows 11 on a PC with an Intel or AMD processor. This is an early version that
 The bar stands on the main screen.
 
 **How do I remove it?**<br>
-Switch off **Start with Windows** if you had it on, choose **Quit**, and delete `glassbar.exe` and the folder `%LOCALAPPDATA%\glassbar`.
+Go back to the Windows taskbar, switch off **Start with Windows** if it is still on, choose **Quit**, and delete `glassbar.exe` and the folder `%LOCALAPPDATA%\glassbar`. Should the Windows taskbar hide itself afterwards, that is a switch of Windows: Settings, Personalization, Taskbar, Taskbar behaviors.
 
 <details>
 <summary><b>More things it does not do</b></summary>
@@ -184,9 +221,9 @@ Switch off **Start with Windows** if you had it on, choose **Quit**, and delete 
 
 | Command | What it does |
 |---|---|
-| `glassbar` | runs beside the Windows taskbar and changes nothing |
-| `glassbar --replace` | runs instead of the Windows taskbar |
-| `glassbar --restore` | brings the Windows taskbar back, whatever happened |
+| `glassbar` | starts it the way you used it last; the first time beside the Windows taskbar, where it changes nothing |
+| `glassbar --replace` | makes it your taskbar, also after a restart |
+| `glassbar --restore` | brings the Windows taskbar back for good, whatever happened |
 | `glassbar --quit` | ends the running bar |
 
 The settings are in `%LOCALAPPDATA%\glassbar\config.json`, and problems are written to `log.txt` beside it.

@@ -10,6 +10,12 @@ A small guard process outlives the bar. When the bar ends, however that happens,
 When the bar has crashed, the guard starts it again at once, but not after three crashes within ten minutes; quitting it, or
 ending it in Task Manager, is respected. Why it crashed is written to `log.txt`.
 
+Used instead of the Windows taskbar, the bar is there again after a restart. Windows starts it twice, and whoever comes second
+leaves: the entry under Startup apps is what people look for and can switch off, but Windows takes 5 to 12 seconds until it gets
+to it; a task for signing in starts at once. When Windows shuts down, its own taskbar is not given back but stays on "hide
+automatically", so that it begins out of sight the next time. While the bar gets ready, a helper keeps it that way for the first
+seconds, and brings it back if the bar should not come. How that went stands in `signin.txt` beside the settings.
+
 The first island opens the launcher: type to find programs and settings, a command such as `cmd`, a sum such as `12*4`, or
 search the web. It knows the Start menu, the Control Panel, the desktop with its folders, and what is installed, and forgives a slip of the finger.
 Used instead of the Windows taskbar, the bar also opens the launcher with the Windows key, answers Alt+Tab with live
@@ -36,6 +42,14 @@ new song with its artist. If the bar is hidden, only the pill comes up for it, i
 over full screen, during the first seconds after the start and after sleep, about breaks of less than three seconds, or about a
 song that the window in front shows anyway. A click on such a message opens the page that belongs to it. Each kind has its
 switch in the bar settings. The lock keys are looked at a few times a second; what is typed is not listened to.
+
+Used instead of the taskbar, the bar takes the volume keys itself and shows the level on the pill, so that the pop-up of Windows has
+no reason to open. When something else changes the volume and Windows opens it all the same, for example for the buttons of
+headphones, it is known by its kind, its size and the moment, and is put away. With Ctrl the same keys change the brightness of
+screens that can be controlled from the PC (DDC/CI). The brightness keys of laptops go to Windows, not to the bar.
+
+Programs are opened by Explorer, which the bar asks for it. So they belong to nobody else, just as when they are opened from the
+Windows taskbar, and they know what has been installed since the bar was started.
 
 Beside the meters stands the use of AI plans: the limits that Codex writes down, and the tokens of Claude Code, which keeps no percentage
 where other programs can read it. All of it comes from files on this computer.
@@ -72,6 +86,13 @@ The bar can hide: when a window reaches it (as it comes), never, or always. When
 decides whether maximised windows end above it or go on behind it. Touch the lower edge of the screen to bring it back; over a full-screen video or
 window, rest the pointer there for a moment.
 
+The folder icon and Win+E open a file manager of its own. It is a second process of the same program (`glassbar --files`, with a
+folder behind it if you like), so the bar goes on if it should ever fall over. Windows itself does the copying, moving and deleting,
+with its questions before something is replaced. The third view adds up everything below a folder, with up to six threads. It keeps only the
+folders and the 500 largest files in mind. Files that are only in the cloud count as nothing, links are not followed, and folders that need an
+administrator are counted as missing. Keys: Ctrl+1, 2 and 3 for the views, Ctrl+T and Ctrl+W for tabs, Ctrl+L for the address, Ctrl+F to search,
+Alt with the arrows to go back, forth and up, Ctrl+H for hidden files, Ctrl+Z to undo.
+
 Right-click the bar for its menu: pin and unpin, switch between beside and instead, start with
 Windows, hiding, settings, quit.
 
@@ -89,7 +110,8 @@ Windows, hiding, settings, quit.
 | `src/tray.rs` | icons of the notification area |
 | `src/switch.rs` | the Alt+Tab switcher |
 | `src/hide.rs` | when the bar hides |
-| `src/keys.rs` | the Windows key and Alt+Tab |
+| `src/keys.rs` | the Windows key, Alt+Tab, Win with a number and the volume keys |
+| `src/level.rs` | how loud and how bright it is, on the pill |
 | `src/quick.rs`, `src/gear.rs` | the pages of the quick panel, and what they control |
 | `src/order.rs`, `src/cal.rs` | dragging icons into another order, the calendar in the pill |
 | `src/tell.rs` | the messages on the pill, and what is worth one |
@@ -99,7 +121,9 @@ Windows, hiding, settings, quit.
 | `src/flow.rs`, `src/bend.rs` | windows that pour into their icon |
 | `src/beat.rs`, `src/weather.rs` | listening for the pill, the weather |
 | `src/radio.rs` | switching Wi-Fi and Bluetooth |
-| `src/boot.rs` | starting with Windows |
+| `src/files/` | the file manager: `view.rs` what it does, `draw.rs` how it looks, `hand.rs` copying, deleting and undoing, `sizes.rs` what takes the space, `disk.rs` folders and what must stay, `pics.rs` thumbnails |
+| `src/open.rs` | opening programs, pages and files, by asking Explorer |
+| `src/boot.rs` | starting with Windows: the entry under Startup apps, and the task that is there at once when somebody signs in |
 | `src/config.rs` | the settings file |
 | `src/stage.rs` | only for the pictures and videos: a stage with a wallpaper, a pointer and made-up data |
 
@@ -118,6 +142,10 @@ These environment variables are for tests. With `GLASSBAR_TEST` the bar runs bes
 `GLASSBAR_DATA` moves the settings folder, `GLASSBAR_TEST_WORLD` names a file with made-up headphones, networks and lock keys,
 `GLASSBAR_TEST_AGENTS` a folder to look for agents in instead of the home folder, `GLASSBAR_TEST_CLASS` a stand-in window to hide
 instead of the real taskbar, and `GLASSBAR_TEST_TRAY` shows only the tray icons of the process with that number.
+`GLASSBAR_TEST_KNOB` gives it a volume and a brightness of its own, and `GLASSBAR_TEST_LATE` a stand-in that is not finished yet.
+For the file manager, `GLASSBAR_TEST_HOME` is a made-up home folder; a test copy of it uses a clipboard of its own, opens nothing and never empties
+the Recycle Bin.
+A test copy also has its own corner in the registry and a task that never starts by itself, so it cannot change what starts with Windows.
 
 ## Where parts of it come from
 

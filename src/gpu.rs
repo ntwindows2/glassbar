@@ -30,7 +30,12 @@ pub fn start() -> SyncSender<()> {
     let (tx, rx) = sync_channel(1);
     std::thread::spawn(move || unsafe {
         let (mut q, mut c) = (PDH_HQUERY::default(), PDH_HCOUNTER::default());
-        if PdhOpenQueryW(PCWSTR::null(), 0, &mut q) != 0 || PdhAddEnglishCounterW(q, w!(r"\GPU Engine(*)\Utilization Percentage"), 0, &mut c) != 0 { return }
+        // Right after signing in the counters may not be there yet, and on some computers there are none.
+        for i in 0.. {
+            if PdhOpenQueryW(PCWSTR::null(), 0, &mut q) == 0 { if PdhAddEnglishCounterW(q, w!(r"\GPU Engine(*)\Utilization Percentage"), 0, &mut c) == 0 { break } PdhCloseQuery(q); }
+            if i == 40 { return }
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }
         PdhCollectQueryData(q);
         let mut buf: Vec<u64> = vec![];
         while rx.recv().is_ok() {

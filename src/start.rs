@@ -18,7 +18,6 @@ use windows::Win32::System::Registry::{RegGetValueW, HKEY_CLASSES_ROOT, RRF_RT_A
 use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::Vector3;
 
@@ -66,7 +65,7 @@ pub fn ask_link(url: &str, q: &str, app: bool) -> String {
     let url = if app { url.into() } else { url.replacen("claude://", "https://", 1) };
     url.replace("{}", &find::escape(q))
 }
-fn clip(s: &str) {
+pub fn clip(s: &str) {
     if crate::STAGE { return }
     unsafe {
         if OpenClipboard(None).is_err() { return }
@@ -91,7 +90,8 @@ pub fn pasted() -> String {
 }
 /// A copied text often ends with a new line, and sometimes begins with one.
 pub fn one_line(t: &str) -> String { t.trim_matches(['\r', '\n']).chars().map(|c| if c.is_control() { ' ' } else { c }).collect() }
-pub fn shell(verb: PCWSTR, what: &str) { if crate::STAGE { return } unsafe { ShellExecuteW(None, verb, &HSTRING::from(what), None, None, SW_SHOWNORMAL); } }
+/// `verb`: "open", or "runas" for an administrator.
+pub fn shell(verb: PCWSTR, what: &str) { if unsafe { verb.as_wide() } == unsafe { w!("runas").as_wide() } { crate::open::as_admin(what) } else { crate::open::open(what) } }
 
 impl Bar {
     pub fn start_opened(&mut self) {

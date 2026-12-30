@@ -121,7 +121,7 @@ impl Bar {
             News::Blue(d) => q.devs = Some(d),
             News::Linked(ok) => { q.busy = None; q.note = if ok { String::new() } else { "It did not answer. Is it switched on?".into() } }
             News::Outs(o) => { q.outs = Some(o); if let Some(v) = &mut self.vol { v.follow(); } self.face(TRAY)? }
-            News::Bright(b) => q.bright = b,
+            News::Bright(b) => { q.bright = b; self.dim_now()? }
         }
         let q = &mut self.quick;
         q.top = q.top.min(q.rows().saturating_sub(q.most()));
@@ -147,10 +147,10 @@ impl Bar {
             }
             Page::Setup => {
                 let mut l = vec![
-                    o(4, '\u{E90E}', "Replace the Windows taskbar", "", Some(self.replace)), o(13, '\u{E7E8}', "Start with Windows", "", Some(boot::on())),
+                    o(4, '\u{E90E}', "Replace the Windows taskbar", if !self.replace { "" } else if boot::on() { "Also after a restart" } else { "Until the next restart" }, Some(self.replace)), o(13, '\u{E7E8}', "Start with Windows", "", Some(boot::on())),
                     o(110, '\u{E92F}', "Hide the bar", match c.hide { Hide::Never => "Never", Hide::Reached => "When a window reaches it", Hide::Always => "Always" }, None),
-                    o(15, '\u{E740}', "Come up in full screen too", "", Some(c.over_full_screen)), o(16, '\u{E790}', "Colours from the wallpaper", "", Some(c.wallpaper_colours)), o(22, '\u{E73F}', "Windows flow into their icon", "", Some(c.flow)), o(21, '\u{E8D6}', "Pill moves with the music", "", Some(c.music_moves)),
-                    o(120, '\u{E789}', "Pill announces changes", &tells(c), None), o(19, '\u{E706}', "Weather", "", Some(c.show_weather)),
+                    o(15, '\u{E740}', "Come up in full screen too", "", Some(c.over_full_screen)), o(16, '\u{E790}', "Colours from the wallpaper", "", Some(c.wallpaper_colours)), o(31, '\u{E8B7}', "Folders open in glass", if c.own_files { "The folder icon and Win+E" } else { "In Windows Explorer" }, Some(c.own_files)), o(22, '\u{E73F}', "Windows flow into their icon", "", Some(c.flow)), o(21, '\u{E8D6}', "Pill moves with the music", "", Some(c.music_moves)),
+                    o(120, '\u{E789}', "Pill announces changes", &tells(c), None), o(30, '\u{E767}', "Pill shows the volume keys", if self.replace { "With Ctrl: brightness" } else { "While it replaces the taskbar" }, Some(c.volume_keys)), o(19, '\u{E706}', "Weather", "", Some(c.show_weather)),
                     o(5, '\u{E9D9}', "Processor, memory and graphics", "", Some(c.show_stats)), o(23, '\u{E896}', "Download and upload speed", "", Some(c.show_net)), o(24, '\u{E720}', "Microphone and camera in use", "", Some(c.show_senses)), o(18, '\u{E99A}', "AI agents", "", Some(c.show_agents)), o(17, '\u{E9D2}', "AI usage", "", Some(c.show_ai)), o(6, '\u{E916}', "Calm motion", "", Some(c.calm)), o(25, '\u{E72C}', "Start again after a crash", "", Some(c.restart))];
                 if self.replace && c.hide == Hide::Never { l.push(o(14, '\u{E8A0}', "Keep windows above the bar", "", Some(c.keep_space))) }
                 l

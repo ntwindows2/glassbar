@@ -2,7 +2,7 @@
 
 use crate::config::Pin;
 use std::collections::HashMap;
-use windows::core::{w, Interface, BOOL, HSTRING, PWSTR};
+use windows::core::{Interface, BOOL, HSTRING, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::*;
@@ -68,6 +68,8 @@ pub fn list(own: &mut Owners) -> Vec<Win> {
     own.0.retain(|k, _| all.iter().any(|h| h.0 as isize == *k));
     all.into_iter().filter_map(|h| {
         let (exe, app_id) = own.0.entry(h.0 as isize).or_insert_with(|| {
+            // Our own file manager stands where the one of Windows does.
+            if class(h) == "GlassbarFiles" { return (explorer(), String::new()) }
             let id = unsafe { SHGetPropertyStoreForWindow::<IPropertyStore>(h) }.map(|s| read_id(&s)).unwrap_or_default();
             (exe_of(h), id)
         }).clone();
@@ -86,6 +88,9 @@ pub fn belongs(p: &Pin, w: &Win) -> bool {
     !p.exe.is_empty() && p.exe.eq_ignore_ascii_case(&w.exe) && !w.exe.to_ascii_lowercase().ends_with("applicationframehost.exe")
 }
 
+fn explorer() -> String { format!("{}\\explorer.exe", std::env::var("WINDIR").unwrap_or("C:\\Windows".into())) }
+/// Is this the icon for folders?
+pub fn is_folders(p: &Pin) -> bool { p.app_id == "Microsoft.Windows.Explorer" || p.exe.eq_ignore_ascii_case(&explorer()) }
 fn stem(p: &str) -> String { std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() }
 
 /// Every process: its number, that of the one that started it, and the name of its file.
@@ -153,10 +158,7 @@ pub fn target(lnk: &str) -> String {
     }
 }
 
-pub fn launch(p: &Pin) {
-    if crate::STAGE { return }
-    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(p.open.as_str()), None, None, SW_SHOWNORMAL); }
-}
+pub fn launch(p: &Pin) { crate::open::open(&p.open) }
 
 /// The picture of a file or program as premultiplied BGRA pixels.
 pub fn pixels(path: &str, size: i32) -> Option<(Vec<u8>, u32, u32)> { icon(&Pin { open: path.into(), ..Default::default() }, size) }
@@ -172,6 +174,12 @@ pub fn icon(p: &Pin, size: i32) -> Option<(Vec<u8>, u32, u32)> {
         let ends = |e: &str| p.exe.to_ascii_lowercase().ends_with(e);
         let direct = if ends("applicationframehost.exe") { None } else { get(&p.exe) };
         let bmp = if p.open.starts_with("shell:") { get(&p.open).or(direct) } else { direct.or_else(|| get(&p.open)) }?;
+        read(bmp)
+    }
+}
+/// The pixels of a picture that Windows has made. The picture itself is given back.
+pub fn read(bmp: HBITMAP) -> Option<(Vec<u8>, u32, u32)> {
+    unsafe {
         let mut i = BITMAP::default();
         GetObjectW(bmp.into(), size_of::<BITMAP>() as i32, Some(&mut i as *mut _ as _));
         let (w, h) = (i.bmWidth, i.bmHeight.abs());

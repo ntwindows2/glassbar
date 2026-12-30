@@ -9,9 +9,9 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::{w, HSTRING};
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, LPARAM, RECT};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -55,6 +55,18 @@ fn set_state(s: u32) {
     appbar(ABM_SETSTATE, &mut d);
 }
 
+/// Waits until there is a Windows taskbar.
+pub fn awaited(most: Duration) -> bool {
+    let t = Instant::now();
+    while bars().is_empty() { if t.elapsed() > most { return false } std::thread::sleep(Duration::from_millis(20)) }
+    true
+}
+/// Has Explorer finished building it? The mark for programs that show progress comes last. Until then nothing should stand beside it under the same name.
+pub fn complete() -> bool {
+    if testing() && std::env::var_os("GLASSBAR_TEST_LATE").is_none() { return true }
+    bars().first().is_some_and(|h| !unsafe { GetPropW(*h, w!("TaskbandHWND")) }.is_invalid())
+}
+
 /// Returns false, and hides nothing, if the note could not be written.
 pub fn hide() -> bool {
     // A bar that fell over may have hidden it already. How it was before that is what counts, but from now on it is ours.
@@ -79,6 +91,57 @@ pub fn restore() -> bool {
     for h in b { unsafe { let _ = ShowWindowAsync(h, SW_SHOWNA); } }
     let _ = std::fs::remove_file(note());
     true
+}
+/// Will the bar stand in for the taskbar again after the next sign-in?
+fn stays() -> bool { crate::boot::on() && crate::config::load().is_some_and(|c| c.replace) }
+/// Is Windows ending everything?
+fn ending() -> bool { unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 || testing() && std::env::var_os("GLASSBAR_TEST_ENDING").is_some() } }
+/// Windows is about to end everything. If the bar will be back after the next sign-in, the taskbar is not given back but stays on
+/// "hide automatically". So it begins out of sight, and nobody sees it come and go; and should the bar not come after all, it is still
+/// there at the edge of the screen.
+pub fn part() { if left_hidden() && !stays() { restore(); } }
+
+/// This is what Windows starts when somebody signs in. The bar is sent on its way first. While it gets ready, this looks after
+/// Explorer, which builds its taskbar at the same time and shows it more than once: it was out of sight the last time, and is to stay so.
+pub fn first_seconds() {
+    let begun = Instant::now();
+    spawn(&["--free", crate::boot::SIGN_IN]);
+    if !left_hidden() || !stays() { return }
+    let (mut there, mut ours, mut asked, mut seen, mut last) = (None, None, None::<Instant>, Duration::ZERO, begun);
+    while begun.elapsed() < Duration::from_secs(12) && left_hidden() {
+        let now = Instant::now();
+        for h in bars() {
+            there.get_or_insert((begun.elapsed(), h.0 as isize));
+            unsafe {
+                if !IsWindowVisible(h).as_bool() { continue }
+                let mut r = RECT::default();
+                if GetWindowRect(h, &mut r).is_ok() && r.bottom - r.top > 4 && r.top < GetSystemMetrics(SM_CYSCREEN) - 4 { seen += now - last }
+                // Explorer has much to do now and answers late; asking again and again would only make it later.
+                if asked.is_none_or(|t| now - t > Duration::from_millis(40)) { let _ = ShowWindowAsync(h, SW_HIDE); asked = Some(now) }
+            }
+        }
+        if ours.is_none() && unsafe { FindWindowW(w!("GlassbarDraw"), None) }.is_ok_and(|h| unsafe { IsWindowVisible(h) }.as_bool()) { ours = Some(begun.elapsed()) }
+        last = now;
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    // The bar has not come. Then nothing may be missing.
+    if left_hidden() && !crate::running() { restore(); }
+    // Nobody can look at these seconds in any other way.
+    let since = there.and_then(|t| late(HWND(t.1 as _))).unwrap_or_default();
+    let at = |d: Option<Duration>| d.map_or("not".into(), |d| format!("{:.2} s", (since + d).as_secs_f32()));
+    let _ = std::fs::write(dir().join("signin.txt"), format!("After the start of Explorer:\r\n{} this program\r\n{} the Windows taskbar was there\r\n{} the glass bar was there\r\nThe Windows taskbar could be seen for {:.2} s.\r\n", at(Some(Duration::ZERO)), at(there.map(|t| t.0)), at(ours), seen.as_secs_f32()));
+}
+/// How long after the program of this window this one was started.
+fn late(h: HWND) -> Option<Duration> {
+    unsafe {
+        let born = |p: HANDLE| { let mut t = [FILETIME::default(); 4]; let [a, b, c, d] = &mut t; GetProcessTimes(p, a, b, c, d).ok()?; Some((t[0].dwHighDateTime as u64) << 32 | t[0].dwLowDateTime as u64) };
+        let mut id = 0;
+        GetWindowThreadProcessId(h, Some(&mut id));
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?;
+        let t = born(p);
+        let _ = CloseHandle(p);
+        Some(Duration::from_nanos(born(GetCurrentProcess())?.saturating_sub(t?) * 100))
+    }
 }
 /// How the taskbar was, and which bar has hidden it.
 fn noted(i: usize) -> Option<u32> { std::fs::read_to_string(note()).ok()?.split_whitespace().nth(i)?.parse().ok() }
@@ -108,7 +171,7 @@ pub fn guard(pid: u32) {
     let ours = noted(1).is_none_or(|p| p == pid);
     if ours { crate::gear::night_left() }
     // When Windows shuts down, programs end in all sorts of ways, and nothing should start any more.
-    if fall::fell(code) && unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } == 0 {
+    if fall::fell(code) && !ending() {
         crate::log(&format!("the bar ended with {code:#x}"));
         let wanted = crate::config::load().is_none_or(|c| c.restart) && unsafe { FindWindowW(class(), None) }.is_err();
         if wanted && !fall::note(crate::agents::now()) { crate::log("it fell too often, so it stays off") }
@@ -118,6 +181,8 @@ pub fn guard(pid: u32) {
             if spawn(&args) { return }
         }
     }
+    // The bar will be back when somebody signs in again, and until then the taskbar stays as it is.
+    if ending() && stays() { return }
     // Explorer may be down as well, so there is some patience here.
     for _ in 0..600 {
         // Another bar may have taken over by now, and then the taskbar is looked after by its guard.

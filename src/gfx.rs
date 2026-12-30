@@ -64,15 +64,18 @@ pub struct Gfx {
 }
 
 impl Gfx {
-    pub fn new() -> Result<Gfx> {
+    /// The pictures are small and rarely change, so the software rasteriser is enough and keeps memory low.
+    pub fn new() -> Result<Gfx> { Gfx::with([D3D_DRIVER_TYPE_WARP, D3D_DRIVER_TYPE_HARDWARE]) }
+    /// For a window full of pictures that are scrolled.
+    pub fn fast() -> Result<Gfx> { Gfx::with([D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP]) }
+    fn with(kinds: [D3D_DRIVER_TYPE; 2]) -> Result<Gfx> {
         unsafe {
             let _queue = CreateDispatcherQueueController(DispatcherQueueOptions {
                 dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_NONE })?;
             let c = Compositor::new()?;
-            // The pictures are small and rarely change, so the software rasteriser is enough and keeps memory low.
             let mut d3d = None;
             let mut last = Ok(());
-            for kind in [D3D_DRIVER_TYPE_WARP, D3D_DRIVER_TYPE_HARDWARE] {
+            for kind in kinds {
                 last = D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d3d), None, None);
                 if last.is_ok() { break }
             }
@@ -180,6 +183,18 @@ impl Gfx {
         v.StartAnimation(&HSTRING::from("Scale"), &a)?;
         v.StartAnimation(&HSTRING::from("Opacity"), &o)
     }
+    /// Glass that fills a whole window. Its edges and its shadow are those of the window.
+    pub fn pane(&self, k: &Skin) -> Result<ContainerVisual> {
+        let all = self.c.CreateContainerVisual()?;
+        let full = |v: &SpriteVisual| v.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. });
+        all.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
+        if k.live { let b = self.c.CreateSpriteVisual()?; full(&b)?; b.SetBrush(&vivid(&self.c)?)?; all.Children()?.InsertAtTop(&b)? }
+        let t = self.plain(k.tint)?;
+        full(&t)?;
+        all.Children()?.InsertAtTop(&t)?;
+        Ok(all)
+    }
+    pub fn plain(&self, c: Rgba) -> Result<SpriteVisual> { let s = self.c.CreateSpriteVisual()?; s.SetBrush(&self.c.CreateColorBrushWithColor(uic(c))?)?; Ok(s) }
     /// Another colour for the small moving parts.
     pub fn dye(&self, s: &SpriteVisual, c: Rgba) -> Result<()> { s.SetBrush(&self.c.CreateColorBrushWithColor(uic(c))?) }
     /// The mark that says where typing goes.
@@ -357,6 +372,55 @@ impl Paint<'_> {
         }
     }
     pub fn icon(&self, ch: char, r: Rect, size: f32, c: Rgba) { self.draw(&ch.to_string(), ICONS, r, size, false, c, Align::Center) }
+    pub fn width(&self, s: &str, size: f32, bold: bool) -> f32 { self.g.measure(s, size, bold) }
+    /// Everything that `f` paints is seen only in part.
+    pub fn fade(&self, part: f32, f: impl FnOnce()) {
+        if part >= 1. { return f() }
+        unsafe { self.ctx.PushLayer(&D2D1_LAYER_PARAMETERS1 { contentBounds: D2D_RECT_F { left: -1e6, top: -1e6, right: 1e6, bottom: 1e6 }, maskTransform: Matrix3x2::identity(), opacity: part, ..Default::default() }, None) }
+        f();
+        unsafe { self.ctx.PopLayer() }
+    }
+    /// Nothing is painted outside of this until `free`.
+    pub fn clip(&self, r: Rect) { unsafe { self.ctx.PushAxisAlignedClip(&r.d2d(), D2D1_ANTIALIAS_MODE_ALIASED) } }
+    pub fn free(&self) { unsafe { self.ctx.PopAxisAlignedClip() } }
+    /// Words over at most `most` lines, from the top, centred. What is too long loses its middle, so that its end can still be read.
+    pub fn lines(&self, s: &str, r: Rect, size: f32, most: u32, c: Rgba) {
+        let lay = |t: &str| -> Option<(IDWriteTextLayout, u32)> { unsafe {
+            let l = self.g.layout(t, TEXT, size, false, r.w, r.h).ok()?;
+            // A long word without a space is broken where it has to be.
+            l.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK).ok()?;
+            let _ = l.SetTrimming(&DWRITE_TRIMMING::default(), None);
+            let _ = l.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            let _ = l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+            let mut m = DWRITE_TEXT_METRICS::default();
+            l.GetMetrics(&mut m).ok()?;
+            Some((l, m.lineCount))
+        } };
+        let Some(b) = self.brush(c) else { return };
+        let Some((mut l, n)) = lay(s) else { return };
+        if n > most {
+            let t: Vec<char> = s.chars().collect();
+            let end: String = t[t.len().saturating_sub(7)..].iter().collect();
+            let (mut lo, mut hi) = (1, t.len());
+            while lo < hi { let m = (lo + hi).div_ceil(2); let w: String = t[..m].iter().chain(&['…']).collect::<String>() + &end; if lay(&w).is_some_and(|x| x.1 <= most) { lo = m } else { hi = m - 1 } }
+            if let Some(x) = lay(&(t[..lo].iter().chain(&['…']).collect::<String>() + &end)) { l = x.0 }
+        }
+        unsafe { self.ctx.DrawTextLayout(Vector2 { X: r.x, Y: r.y }, &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) }
+    }
+    /// A text as it stands in a file.
+    pub fn page(&self, s: &str, r: Rect, size: f32, c: Rgba) {
+        let (Ok(l), Some(b)) = (self.g.layout(s, w!("Consolas"), size, false, r.w, r.h), self.brush(c)) else { return };
+        unsafe { let _ = l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR); self.ctx.DrawTextLayout(Vector2 { X: r.x, Y: r.y }, &l, &b, D2D1_DRAW_TEXT_OPTIONS_CLIP) }
+    }
+    /// A picture inside of a rectangle, whole, in the middle of it. Returns where it is.
+    pub fn whole(&self, b: &ID2D1Bitmap, r: Rect, radius: f32, grow: bool) -> Rect {
+        let z = unsafe { b.GetSize() };
+        let k = (r.w / z.width).min(r.h / z.height).min(if grow { f32::MAX } else { 1. / self.g.scale });
+        let (w, h) = (z.width * k, z.height * k);
+        let at = rect(r.x + (r.w - w) / 2., r.y + (r.h - h) / 2., w, h);
+        if radius > 0. { self.cover(b, at, radius) } else { self.image(b, at) }
+        at
+    }
     /// A ring that is filled clockwise from the top.
     pub fn ring(&self, cx: f32, cy: f32, rad: f32, wid: f32, part: f32, back: Rgba, front: Rgba) {
         let (Some(b), Some(f)) = (self.brush(back), self.brush(front)) else { return };
@@ -449,14 +513,7 @@ impl Glass {
 
         let full = || -> Result<SpriteVisual> { let s = c.CreateSpriteVisual()?; s.SetRelativeSizeAdjustment(v2(1., 1.))?; Ok(s) };
         let back = full()?;
-        // Plain blur washes colours out, so some life is put back.
-        let brush = || -> Result<CompositionBrush> {
-            let fx: IGraphicsEffect = Saturation(1.6, seen()?).into();
-            let b = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-            b.SetSourceParameter(&HSTRING::from("back"), &behind(c)?)?;
-            b.cast()
-        };
-        match brush() { Ok(b) => back.SetBrush(&b)?, Err(_) => back.SetBrush(&behind(c)?)? }
+        back.SetBrush(&vivid(c)?)?;
         back.SetIsVisible(k.live)?;
         let tint = c.CreateColorBrushWithColor(uic(k.tint))?;
         let ts = full()?;
@@ -525,6 +582,17 @@ impl Glass {
         self.geo[0].SetCornerRadius(Vector2 { X: r, Y: r })?;
         self.geo[1].SetCornerRadius(Vector2 { X: r - 0.5, Y: r - 0.5 })
     }
+}
+
+/// What is behind, blurred. Plain blur washes colours out, so some life is put back.
+fn vivid(c: &Compositor) -> Result<CompositionBrush> {
+    let brush = || -> Result<CompositionBrush> {
+        let fx: IGraphicsEffect = Saturation(1.6, seen()?).into();
+        let b = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+        b.SetSourceParameter(&HSTRING::from("back"), &behind(c)?)?;
+        b.cast()
+    };
+    brush().or_else(|_| behind(c)?.cast())
 }
 
 /// What the glass lets through: the windows below, or on the stage what is painted there.
